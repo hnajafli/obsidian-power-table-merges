@@ -1,0 +1,10 @@
+{
+  "id": "power-table-merges",
+  "name": "Power Table Merges",
+  "version": "0.1.5",
+  "minAppVersion": "1.15.0",
+  "description": "Merge and align Markdown table cells while keeping the original grid editable.",
+  "author": "Huseyn K. Najafli",
+  "isDesktopOnly": false,
+  "authorUrl": "https://github.com/hnajafli"
+}

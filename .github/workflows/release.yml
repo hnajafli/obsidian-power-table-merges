@@ -1,0 +1,71 @@
+name: Publish release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [manifest.json]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release '))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install build dependencies
+        run: |
+          npm install --global pnpm@10.24.0
+          pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm build
+      - run: node --test
+      - name: Check plugin files
+        run: |
+          node --check main.js
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const m = require('./manifest.json');
+          assert.equal(m.id, 'power-table-merges');
+          assert.match(m.version, /^\d+\.\d+\.\d+$/);
+          assert.equal(require('./versions.json')[m.version], m.minAppVersion);
+          assert.equal(require('./package.json').version, m.version);
+          for (const file of ['main.js', 'manifest.json', 'styles.css', 'README.md', 'LICENSE']) {
+            assert(fs.statSync(file).size > 0, file);
+          }
+          NODE
+          sha256sum main.js manifest.json styles.css
+      - name: Publish the verified plugin files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(node -p 'require("./manifest.json").version')
+          name=$(node -p 'require("./manifest.json").name')
+          notes=$(node -p 'require("./manifest.json").description')
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "Release $version already exists. Use a new version."
+            exit 1
+          fi
+          gh release create "$version" main.js manifest.json styles.css \
+            --target "$GITHUB_SHA" --title "$name $version" --notes "$notes" --draft
+          gh release edit "$version" --draft=false --latest
+          gh release download "$version" --dir "$RUNNER_TEMP/verify"
+          for file in main.js manifest.json styles.css; do
+            cmp "$file" "$RUNNER_TEMP/verify/$file"
+          done
+          gh release view "$version" --json url,tagName,assets,isDraft,isPrerelease
